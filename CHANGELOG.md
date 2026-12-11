@@ -1,5 +1,12 @@
 # Historique
 
+## Non publié
+
+- L'installeur Windows (OTM-Setup) contient yt-dlp, ffmpeg et ffprobe : vidéos et MP3
+  fonctionnent dès l'installation, sans téléchargement. Ils sont pris des builds officiels et
+  vérifiés par leur somme SHA-256 au moment du build (`-NoMediaTools` pour les laisser dehors).
+- Paramètres › Video & audio : bouton « Install » pour ffmpeg quand il manque.
+
 ## 0.3.0 — envoyer partout, transférer entre disques
 
 - Installation en une commande avec tous les outils : `install.ps1` (Windows) et `install.sh`

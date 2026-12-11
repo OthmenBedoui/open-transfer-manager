@@ -6,7 +6,7 @@ use super::widgets;
 use crate::manager::{Manager, lock};
 use crate::media::{self, Choice, MediaInfo};
 use crate::model::*;
-use crate::{browsers, http, paths};
+use crate::{browsers, http, paths, tools};
 use egui::{Color32, RichText, Stroke, vec2};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -852,6 +852,8 @@ pub struct SettingsDialog {
     cat_idx: usize,
     yt_status: Arc<Mutex<Option<String>>>,
     yt_busy: Arc<Mutex<bool>>,
+    ff_status: Arc<Mutex<Option<String>>>,
+    ff_busy: Arc<Mutex<bool>>,
     browser_msg: String,
     limit_text: String,
 }
@@ -873,6 +875,8 @@ impl SettingsDialog {
             cat_idx: 0,
             yt_status: Arc::new(Mutex::new(None)),
             yt_busy: Arc::new(Mutex::new(false)),
+            ff_status: Arc::new(Mutex::new(None)),
+            ff_busy: Arc::new(Mutex::new(false)),
             browser_msg: String::new(),
             limit_text,
         }
@@ -1243,9 +1247,30 @@ impl SettingsDialog {
                     ui.label(
                         RichText::new("not found — needed for MP3 and best quality").color(p.warn),
                     );
+                    let busy = *lock(&self.ff_busy);
+                    let label = if busy { "Installing…" } else { "Install" };
+                    if widgets::secondary(ui, p, label, Some(Icon::Download)).clicked() && !busy {
+                        *lock(&self.ff_busy) = true;
+                        *lock(&self.ff_status) = Some("Downloading ffmpeg…".into());
+                        let st = self.ff_status.clone();
+                        let b = self.ff_busy.clone();
+                        let ctx = ui.ctx().clone();
+                        std::thread::spawn(move || {
+                            let r = tools::install_ffmpeg();
+                            *lock(&st) = Some(match r {
+                                Ok(t) => t,
+                                Err(e) => format!("Failed: {e}"),
+                            });
+                            *lock(&b) = false;
+                            ctx.request_repaint();
+                        });
+                    }
                 }
             }
         });
+        if let Some(s) = lock(&self.ff_status).clone() {
+            label_small(ui, p, &s);
+        }
         ui.add_space(12.0);
         heading(ui, "Defaults");
         ui.horizontal(|ui| {

@@ -4,11 +4,51 @@ param(
     [switch]$BuildOnly,
     [string]$IsccPath,
     [string]$MediaToolsDirectory,
+    [switch]$NoMediaTools,
     [string]$ChromeWebStoreId
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $projectRoot = Split-Path -Parent $PSScriptRoot
+
+function Get-Checked([string]$Url, [string]$File, [string]$Sums, [string]$Asset) {
+    $line = ($Sums -split "`n") | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($Asset))\s*$" } | Select-Object -First 1
+    if (-not $line) { throw "No checksum published for $Asset" }
+    $want = ($line -split '\s+')[0].ToLower()
+    Write-Host "Downloading $Asset"
+    Invoke-WebRequest -Uri $Url -OutFile $File -UseBasicParsing
+    $got = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne $want) { Remove-Item -LiteralPath $File -Force; throw "Checksum mismatch for $Asset" }
+}
+
+# The same builds the app installs itself (src/media.rs, src/tools.rs).
+function Get-MediaTools([string]$Destination) {
+    $ProgressPreference = 'SilentlyContinue'
+    $work = Join-Path ([IO.Path]::GetTempPath()) "otm-media-$PID"
+    New-Item -ItemType Directory -Force -Path $work | Out-Null
+    try {
+        $yt = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download'
+        $sums = (Invoke-WebRequest -Uri "$yt/SHA2-256SUMS" -UseBasicParsing).Content
+        if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
+        Get-Checked "$yt/yt-dlp.exe" (Join-Path $Destination 'yt-dlp.exe') $sums 'yt-dlp.exe'
+
+        $ff = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest'
+        $asset = 'ffmpeg-master-latest-win64-gpl.zip'
+        $sums = (Invoke-WebRequest -Uri "$ff/checksums.sha256" -UseBasicParsing).Content
+        if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
+        $zip = Join-Path $work $asset
+        Get-Checked "$ff/$asset" $zip $sums $asset
+        Expand-Archive -LiteralPath $zip -DestinationPath $work -Force
+        foreach ($name in @('ffmpeg.exe', 'ffprobe.exe')) {
+            $found = Get-ChildItem -LiteralPath $work -Recurse -File -Filter $name |
+                Where-Object { $_.Directory.Name -eq 'bin' } | Select-Object -First 1
+            if (-not $found) { throw "$name not found in $asset" }
+            Copy-Item -LiteralPath $found.FullName -Destination $Destination
+        }
+        $license = Get-ChildItem -LiteralPath $work -Recurse -File -Filter 'LICENSE.txt' | Select-Object -First 1
+        if ($license) { Copy-Item -LiteralPath $license.FullName -Destination (Join-Path $Destination 'ffmpeg-LICENSE.txt') }
+    } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+}
 if ($ChromeWebStoreId -and $ChromeWebStoreId -cnotmatch '^[a-p]{32}$') { throw 'ChromeWebStoreId must be the 32-letter ID of your published extension.' }
 if ($env:OS -ne 'Windows_NT') { throw 'Windows setup must be built on Windows.' }
 # Respect the installed default Rust toolchain (MSVC recommended; GNU supported).
@@ -80,12 +120,24 @@ try {
             if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $runtime }
         }
     }
-    # Optional offline media tools; the default installer remains small.
-    foreach ($name in @('yt-dlp.exe', 'ffmpeg.exe', 'ffprobe.exe')) {
-        $destination = Join-Path "$bundle/payload" $name
-        if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Force }
-        if ($MediaToolsDirectory -and (Test-Path -LiteralPath (Join-Path $MediaToolsDirectory $name))) {
-            Copy-Item -LiteralPath (Join-Path $MediaToolsDirectory $name) -Destination $destination
+    # yt-dlp, ffmpeg and ffprobe go inside the setup, so videos and MP3 work right after
+    # installing, without a download. Official builds, checked against published checksums.
+    # -MediaToolsDirectory uses local copies instead; -NoMediaTools leaves them out.
+    $mediaNames = @('yt-dlp.exe', 'ffmpeg.exe', 'ffprobe.exe')
+    $media = Join-Path $bundle 'tools'
+    if (Test-Path -LiteralPath $media) { Remove-Item -LiteralPath $media -Recurse -Force }
+    foreach ($name in $mediaNames) {
+        $old = Join-Path "$bundle/payload" $name
+        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+    }
+    if (-not $NoMediaTools) {
+        New-Item -ItemType Directory -Force -Path $media | Out-Null
+        if ($MediaToolsDirectory) {
+            foreach ($name in $mediaNames) {
+                Copy-Item -LiteralPath (Join-Path $MediaToolsDirectory $name) -Destination $media -ErrorAction Stop
+            }
+        } else {
+            Get-MediaTools -Destination $media
         }
     }
     $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value

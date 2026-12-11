@@ -5,6 +5,11 @@
   #define AppIdentity "{{F390B4CB-96AC-4D1E-9302-4CC6F06443BB}"
 #endif
 #define Root AddBackslash(SourcePath) + ".."
+; yt-dlp, ffmpeg and ffprobe are inside the setup when the build script put them in
+; dist\windows\tools (it does by default), so videos and MP3 work without a download.
+#if FileExists(Root + "\dist\windows\tools\ffmpeg.exe")
+  #define BundledMedia
+#endif
 [Setup]
 AppId={#AppIdentity}
 AppName=Open Transfer Manager
@@ -40,7 +45,11 @@ AppMutex=OpenTransferManagerSetup
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 [Tasks]
+#ifdef BundledMedia
+Name: "tools"; Description: "Download rclone and update yt-dlp (Send and Transfer; about 30 MB, checked against official checksums)"
+#else
 Name: "tools"; Description: "Download yt-dlp, ffmpeg and rclone (videos, MP3, Send and Transfer; about 200 MB, checked against official checksums)"
+#endif
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#Root}\target\release\otm.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -54,6 +63,14 @@ Source: "{#Root}\dist\extension\chromium\*"; DestDir: "{app}\extensions\chromium
 Source: "{#Root}\dist\extension\firefox\*"; DestDir: "{app}\extensions\firefox"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Root}\dist\extension\distribution.json"; DestDir: "{app}\extensions"; Flags: ignoreversion
 Source: "{#Root}\dist\windows\payload\*"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+#ifdef BundledMedia
+; Where the app keeps its tools (paths::tools_dir), so "Update now" can replace yt-dlp.
+; A copy already there (maybe newer) is kept; uninstalling leaves them, like the app's data.
+Source: "{#Root}\dist\windows\tools\yt-dlp.exe"; DestDir: "{userappdata}\OpenTransferManager\tools"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#Root}\dist\windows\tools\ffmpeg.exe"; DestDir: "{userappdata}\OpenTransferManager\tools"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#Root}\dist\windows\tools\ffprobe.exe"; DestDir: "{userappdata}\OpenTransferManager\tools"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#Root}\dist\windows\tools\ffmpeg-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion skipifsourcedoesntexist
+#endif
 [Icons]
 Name: "{group}\Open Transfer Manager"; Filename: "{app}\otm.exe"; IconFilename: "{app}\otm.ico"
 Name: "{group}\Browser extensions"; Filename: "{app}\extensions"
@@ -61,7 +78,7 @@ Name: "{group}\Installer extension Chrome"; Filename: "{app}\otm.exe"; Parameter
 Name: "{group}\Desinstaller Open Transfer Manager"; Filename: "{app}\Desinstaller OTM.exe"; IconFilename: "{app}\otm.ico"
 Name: "{autodesktop}\Open Transfer Manager"; Filename: "{app}\otm.exe"; IconFilename: "{app}\otm.ico"; Tasks: desktopicon
 [Run]
-Filename: "{app}\otm.exe"; Parameters: "install-tools"; StatusMsg: "Installing yt-dlp, ffmpeg and rclone..."; Tasks: tools; Flags: runhidden waituntilterminated runasoriginaluser
+Filename: "{app}\otm.exe"; Parameters: "install-tools"; StatusMsg: "Installing helper programs (yt-dlp, ffmpeg, rclone)..."; Tasks: tools; Flags: runhidden waituntilterminated runasoriginaluser
 Filename: "{app}\otm.exe"; Parameters: "register-browsers --force"; Flags: runhidden waituntilterminated
 #ifdef ChromeStoreId
 Filename: "{app}\otm.exe"; Parameters: "register-browsers --machine"; Flags: runhidden waituntilterminated
